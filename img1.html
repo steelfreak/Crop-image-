@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Mobile-Friendly Image Cropper</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    margin: 10px;
+    padding: 0;
+    -webkit-touch-callout: none; /* iOS Safari */
+    -webkit-user-select: none;   /* Safari */
+    -khtml-user-select: none;    /* Konqueror */
+    -moz-user-select: none;      /* Firefox */
+    -ms-user-select: none;       /* IE/Edge */
+    user-select: none;           /* Non-prefixed version */
+  }
+  h2 {
+    font-size: 1.4em;
+    margin-bottom: 10px;
+  }
+  #container {
+    position: relative;
+    display: inline-block;
+    max-width: 100vw;
+    overflow: hidden;
+    touch-action: none; /* disable scrolling during dragging */
+  }
+  #imageCanvas, #overlayCanvas {
+    max-width: 100vw;
+    display: block;
+    touch-action: none;
+    image-rendering: pixelated; /* to improve resized display */
+  }
+  #overlayCanvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    cursor: crosshair;
+  }
+  #controls {
+    margin-top: 10px;
+    user-select: none;
+  }
+  label {
+    margin-right: 5px;
+  }
+  select, button, input[type="file"] {
+    font-size: 1.1em;
+    padding: 8px 10px;
+    margin-right: 10px;
+    vertical-align: middle;
+    border-radius: 4px;
+    border: 1px solid #aaa;
+  }
+  button:disabled, select:disabled {
+    background-color: #ddd;
+    cursor: not-allowed;
+  }
+  /* Increase resize handle size for touch */
+  .resize-handle {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    background: white;
+    border: 2px solid red;
+    box-sizing: border-box;
+    border-radius: 3px;
+    display: none; /* will be drawn on canvas instead */
+  }
+</style>
+</head>
+<body>
+
+<h2>Mobile-Friendly Image Cropper (Circle, Rectangle, Square)</h2>
+
+<input type="file" id="upload" accept="image/*" />
+<div id="controls">
+  <label for="shapeSelect">Crop Shape:</label>
+  <select id="shapeSelect">
+    <option value="rectangle">Rectangle</option>
+    <option value="square">Square</option>
+    <option value="circle">Circle</option>
+  </select>
+  <button id="cropBtn" disabled>Crop</button>
+  <select id="formatSelect" disabled>
+    <option value="png">PNG</option>
+    <option value="jpeg">JPG</option>
+  </select>
+</div>
+
+<div id="container">
+  <canvas id="imageCanvas"></canvas>
+  <canvas id="overlayCanvas"></canvas>
+</div>
+
+<script>
+  const upload = document.getElementById('upload');
+  const shapeSelect = document.getElementById('shapeSelect');
+  const cropBtn = document.getElementById('cropBtn');
+  const formatSelect = document.getElementById('formatSelect');
+  const container = document.getElementById('container');
+  const imageCanvas = document.getElementById('imageCanvas');
+  const overlayCanvas = document.getElementById('overlayCanvas');
+  const imgCtx = imageCanvas.getContext('2d');
+  const overlayCtx = overlayCanvas.getContext('2d');
+
+  let img = new Image();
+  let imgLoaded = false;
+
+  // Bounding box state: {x, y, w, h}
+  let box = null;
+  let dragging = false;
+  let dragStart = null;
+  let dragMode = null; // "draw", "move", "resize"
+  let resizeCorner = null;
+
+  // Resize handle size for hit detection
+  const cornerSize = 20;
+
+  // Resize corners identifiers
+  const corners = ['nw', 'ne', 'se', 'sw'];
+
+  upload.addEventListener('change', e => {
+    if (e.target.files && e.target.files[0]) {
+      const file = e.target.files[0];
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        img.src = evt.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+  });
+
+  img.onload = () => {
+    imgLoaded = true;
+    box = null;
+    resizeCanvasToImage();
+    drawImage();
+    clearOverlay();
+    cropBtn.disabled = false;
+    formatSelect.disabled = false;
+  };
+
+  function resizeCanvasToImage() {
+    // Maximum width or height to scale for mobile screens
+    const maxDimension = 800;
+
+    let scale = 1;
+    if (img.width > maxDimension || img.height > maxDimension) {
+      scale = Math.min(maxDimension / img.width, maxDimension / img.height);
+    }
+
+    imageCanvas.width = img.width * scale;
+    imageCanvas.height = img.height * scale;
+    overlayCanvas.width = imageCanvas.width;
+    overlayCanvas.height = imageCanvas.height;
+    container.style.width = imageCanvas.width + 'px';
+    container.style.height = imageCanvas.height + 'px';
+
+    // Save scale for cropping (to map back to original image size)
+    imageScale = scale;
+  }
+
+  // Scale factor from displayed canvas to original image
+  let imageScale = 1;
+
+  function drawImage() {
+    imgCtx.clearRect(0, 0, imageCanvas.width, imageCanvas.height);
+    imgCtx.drawImage(img, 0, 0, imageCanvas.width, imageCanvas.height);
+  }
+
+  function clearOverlay() {
+    overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  }
+
+  // Draw bounding box with resize handles on overlay canvas
+  function drawBoundingBox() {
+    clearOverlay();
+    if (!box) return;
+
+    overlayCtx.strokeStyle = 'red';
+    overlayCtx.lineWidth = 2;
+    overlayCtx.setLineDash([6]);
+
+    if (shapeSelect.value === 'circle') {
+      const centerX = box.x + box.w / 2;
+      const centerY = box.y + box.h / 2;
+      const radius = Math.min(box.w, box.h) / 2;
+      overlayCtx.beginPath();
+      overlayCtx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+      overlayCtx.stroke();
+    } else {
+      overlayCtx.strokeRect(box.x, box.y, box.w, box.h);
+    }
+
+    overlayCtx.setLineDash([]);
+
+    // Draw resize handles on corners
+    corners.forEach(corner => {
+      let cx, cy;
+      switch (corner) {
+        case 'nw': cx = box.x; cy = box.y; break;
+        case 'ne': cx = box.x + box.w; cy = box.y; break;
+        case 'se': cx = box.x + box.w; cy = box.y + box.h; break;
+        case 'sw': cx = box.x; cy = box.y + box.h; break;
+      }
+      overlayCtx.fillStyle = 'white';
+      overlayCtx.strokeStyle = 'red';
+      overlayCtx.lineWidth = 2;
+      overlayCtx.fillRect(cx - cornerSize / 2, cy - cornerSize / 2, cornerSize, cornerSize);
+      overlayCtx.strokeRect(cx - cornerSize / 2, cy - cornerSize / 2, cornerSize, cornerSize);
+    });
+  }
+
+  // Check if point (x,y) is inside bounding box
+  function isInBox(x, y) {
+    if (!box) return false;
+    return x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h;
+  }
+
+  // Check if point (x,y) is on resize handle, returns corner id or null
+  function getResizeCorner(x, y) {
+    if (!box) return null;
+    for (let corner of corners) {
+      let cx, cy;
+      switch (corner) {
+        case 'nw': cx = box.x; cy = box.y; break;
+        case 'ne': cx = box.x + box.w; cy = box.y; break;
+        case 'se': cx = box.x + box.w; cy = box.y + box.h; break;
+        case 'sw': cx = box.x; cy = box.y + box.h; break;
+      }
+      if (x >= cx - cornerSize && x <= cx + cornerSize &&
+          y >= cy - cornerSize && y <= cy + cornerSize) {
+        return corner;
+      }
+    }
+    return null;
+  }
+
+  // Common function to get position from mouse or touch event relative to canvas
+  function getEventPos(e) {
+    const rect = overlayCanvas.getBoundingClientRect();
+    let clientX, clientY;
+    if (e.touches && e.touches.length > 0) {
+      clientX = e.touches[0].clientX;
+      clientY = e.touches[0].clientY;
+    } else if (e.changedTouches && e.changedTouches.length > 0) { 
+      clientX = e.changedTouches[0].clientX;
+      clientY = e.changedTouches[0].clientY;
+    } else {
+      clientX = e.clientX;
+      clientY = e.clientY;
+    }
+    let x = clientX - rect.left;
+    let y = clientY - rect.top;
+    // Clamp inside canvas
+    x = Math.min(Math.max(0, x), rect.width);
+    y = Math.min(Math.max(0, y), rect.height);
+    return {x, y};
+  }
+
+  // Handle pointer down (mouse or touch)
+  function pointerDownHandler(e) {
+    e.preventDefault();
+    if (!imgLoaded) return;
+
+    const {x, y} = getEventPos(e);
+
+    const corner = getResizeCorner(x, y);
+    if (corner) {
+      dragMode = 'resize';
+      resizeCorner = corner;
+      dragging = true;
+      dragStart = { x, y, box: {...box} };
+      return;
+    }
+
+    if (box && isInBox(x, y)) {
+      dragMode = 'move';
+      dragging = true;
+      dragStart = { x, y, box: {...box} };
+      return;
+    }
+
+    // Start drawing new bounding box
+    dragMode = 'draw';
+    dragging = true;
+    box = { x, y, w: 0, h: 0 };
+    dragStart = { x, y };
+    drawBoundingBox();
+  }
+
+  // Handle pointer move (mouse or touch)
+  function pointerMoveHandler(e) {
+    e.preventDefault();
+    if (!imgLoaded || !dragging) return;
+
+    const {x, y} = getEventPos(e);
+
+    if (dragMode === 'draw') {
+      let newW = x - dragStart.x;
+      let newH = y - dragStart.y;
+
+      if (shapeSelect.value === 'square') {
+        const size = Math.min(Math.abs(newW), Math.abs(newH));
+        newW = newW < 0 ? -size : size;
+        newH = newH < 0 ? -size : size;
+      }
+
+      box.x = newW < 0 ? dragStart.x + newW : dragStart.x;
+      box.y = newH < 0 ? dragStart.y + newH : dragStart.y;
+      box.w = Math.abs(newW);
+      box.h = Math.abs(newH);
+      drawBoundingBox();
+
+    } else if (dragMode === 'move') {
+      const dx = x - dragStart.x;
+      const dy = y - dragStart.y;
+      box.x = Math.min(Math.max(dragStart.box.x + dx, 0), overlayCanvas.width - box.w);
+      box.y = Math.min(Math.max(dragStart.box.y + dy, 0), overlayCanvas.height - box.h);
+      drawBoundingBox();
+
+    } else if (dragMode === 'resize') {
+      let newBox = {...dragStart.box};
+
+      switch (resizeCorner) {
+        case 'nw':
+          newBox.w += newBox.x - x;
+          newBox.h += newBox.y - y;
+          newBox.x = x;
+          newBox.y = y;
+          break;
+        case 'ne':
+          newBox.w = x - newBox.x;
+          newBox.h += newBox.y - y;
+          newBox.y = y;
+          break;
+        case 'se':
+          newBox.w = x - newBox.x;
+          newBox.h = y - newBox.y;
+          break;
+        case 'sw':
+          newBox.w += newBox.x - x;
+          newBox.x = x;
+          newBox.h = y - newBox.y;
+          break;
+      }
+
+      // Enforce minimum size
+      newBox.w = Math.max(newBox.w, 10);
+      newBox.h = Math.max(newBox.h, 10);
+
+      if (shapeSelect.value === 'square') {
+        const size = Math.min(newBox.w, newBox.h);
+        if (resizeCorner === 'nw' || resizeCorner === 'sw') {
+          newBox.x = dragStart.box.x + (dragStart.box.w - size);
+        }
+        if (resizeCorner === 'nw' || resizeCorner === 'ne') {
+          newBox.y = dragStart.box.y + (dragStart.box.h - size);
+        }
+        newBox.w = size;
+        newBox.h = size;
+      }
+
+      // Clamp box inside canvas boundaries
+      if (newBox.x < 0) {
+        newBox.w += newBox.x;
+        newBox.x = 0;
+      }
+      if (newBox.y < 0) {
+        newBox.h += newBox.y;
+        newBox.y = 0;
+      }
+      if (newBox.x + newBox.w > overlayCanvas.width) {
+        newBox.w = overlayCanvas.width - newBox.x;
+      }
+      if (newBox.y + newBox.h > overlayCanvas.height) {
+        newBox.h = overlayCanvas.height - newBox.y;
+      }
+
+      box = newBox;
+      drawBoundingBox();
+    }
+  }
+
+  // Handle pointer up or cancel (mouse or touch)
+  function pointerUpHandler(e) {
+    e.preventDefault();
+    dragging = false;
+    dragMode = null;
+    resizeCorner = null;
+  }
+
+  // Attach mouse event listeners
+  overlayCanvas.addEventListener('mousedown', pointerDownHandler);
+  window.addEventListener('mousemove', pointerMoveHandler);
+  window.addEventListener('mouseup', pointerUpHandler);
+
+  // Attach touch event listeners
+  overlayCanvas.addEventListener('touchstart', pointerDownHandler, {passive: false});
+  window.addEventListener('touchmove', pointerMoveHandler, {passive: false});
+  window.addEventListener('touchend', pointerUpHandler, {passive: false});
+  window.addEventListener('touchcancel', pointerUpHandler, {passive: false});
+
+  cropBtn.addEventListener('click', () => {
+    if (!box || !imgLoaded) return;
+
+    // Create offscreen canvas for cropping at original image scale
+    const cropCanvas = document.createElement('canvas');
+    const ctx = cropCanvas.getContext('2d');
+
+    let sx = box.x / imageScale;
+    let sy = box.y / imageScale;
+    let sw = box.w / imageScale;
+    let sh = box.h / imageScale;
+
+    if (shapeSelect.value === 'circle') {
+      const diameter = Math.min(sw, sh);
+      cropCanvas.width = diameter;
+      cropCanvas.height = diameter;
+
+      ctx.save();
+      // Create circular clipping area
+      ctx.beginPath();
+      ctx.arc(diameter / 2, diameter / 2, diameter / 2, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Draw the cropped circular area from original image
+      // Center crop square from bounding box
+      const offsetX = sx + (sw - diameter) / 2;
+      const offsetY = sy + (sh - diameter) / 2;
+
+      ctx.drawImage(
+        img,
+        offsetX, offsetY,
+        diameter, diameter,
+        0, 0,
+        diameter, diameter
+      );
+      ctx.restore();
+
+    } else {
+      cropCanvas.width = sw;
+      cropCanvas.height = sh;
+
+      ctx.drawImage(
+        img,
+        sx,
+        sy,
+        sw,
+        sh,
+        0,
+        0,
+        sw,
+        sh
+      );
+    }
+
+    const format = formatSelect.value;
+    let mimeType = 'image/png';
+    if (format === 'jpeg') mimeType = 'image/jpeg';
+
+    cropCanvas.toBlob(blob => {
+      if (!blob) {
+        alert('Failed to create cropped image.');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cropped-image.${format === 'jpeg' ? 'jpg' : format}`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+      }, 100);
+    }, mimeType);
+  });
+
+  // Redraw bounding box on shape change and enforce square if needed
+  shapeSelect.addEventListener('change', () => {
+    if (!box) return;
+    if (shapeSelect.value === 'square') {
+      const size = Math.min(box.w, box.h);
+      box.w = size;
+      box.h = size;
+    }
+    drawBoundingBox();
+  });
+</script>
+
+</body>
+</html>

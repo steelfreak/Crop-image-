@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Advanced Image Cropper</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    max-width: 700px;
+    margin: 20px auto;
+    padding: 10px;
+  }
+  h2 {
+    margin-bottom: 10px;
+  }
+  #image-container {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    border: 1px solid #ccc;
+    user-select: none;
+  }
+  #preview {
+    display: block;
+    max-width: 100%;
+    max-height: 500px;
+  }
+  /* Crop box styling */
+  #crop-box {
+    position: absolute;
+    border: 2px dashed #3b99fc;
+    box-sizing: border-box;
+    cursor: move;
+    background: rgba(59, 153, 252, 0.15);
+  }
+  /* Resize handles */
+  .resizer {
+    width: 10px;
+    height: 10px;
+    background: white;
+    border: 2px solid #3b99fc;
+    position: absolute;
+    box-sizing: border-box;
+  }
+  .resizer.nw { top: -6px; left: -6px; cursor: nwse-resize; }
+  .resizer.ne { top: -6px; right: -6px; cursor: nesw-resize; }
+  .resizer.sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+  .resizer.se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+  .resizer.n { top: -6px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+  .resizer.s { bottom: -6px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+  .resizer.w { left: -6px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+  .resizer.e { right: -6px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+
+  #controls {
+    margin: 15px 0;
+  }
+  button {
+    padding: 8px 16px;
+    font-size: 16px;
+    cursor: pointer;
+  }
+  #canvas {
+    display: none; /* hidden canvas, not visible */
+  }
+</style>
+</head>
+<body>
+
+<h2>Advanced Image Cropper with Draggable & Resizable Bounding Box</h2>
+
+<input type="file" id="upload" accept="image/*" />
+<div id="controls" style="display:none;">
+  <button id="cropBtn">Crop & Download JPG</button>
+</div>
+
+<div id="image-container" style="display:none;">
+  <img id="preview" alt="Uploaded Image Preview" />
+  <div id="crop-box" tabindex="0" aria-label="Crop selection box">
+    <div class="resizer nw" data-direction="nw"></div>
+    <div class="resizer ne" data-direction="ne"></div>
+    <div class="resizer sw" data-direction="sw"></div>
+    <div class="resizer se" data-direction="se"></div>
+    <div class="resizer n" data-direction="n"></div>
+    <div class="resizer s" data-direction="s"></div>
+    <div class="resizer w" data-direction="w"></div>
+    <div class="resizer e" data-direction="e"></div>
+  </div>
+</div>
+
+<canvas id="canvas"></canvas>
+
+<script>
+  const upload = document.getElementById('upload');
+  const preview = document.getElementById('preview');
+  const imageContainer = document.getElementById('image-container');
+  const cropBox = document.getElementById('crop-box');
+  const cropBtn = document.getElementById('cropBtn');
+  const controls = document.getElementById('controls');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  let originalImage = new Image();
+  let naturalWidth, naturalHeight;
+  let imgRatio;
+
+  // Crop box state
+  let isDragging = false;
+  let dragStartX, dragStartY;
+  let cropStartLeft, cropStartTop;
+
+  let isResizing = false;
+  let currentResizer;
+
+  // Minimum crop box size in pixels
+  const minCropSize = 40;
+
+  upload.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      originalImage = new Image();
+      originalImage.onload = () => {
+        naturalWidth = originalImage.width;
+        naturalHeight = originalImage.height;
+        imgRatio = naturalWidth / naturalHeight;
+
+        preview.src = originalImage.src;
+
+        controls.style.display = 'block';
+        imageContainer.style.display = 'inline-block';
+
+        // Wait for image to be rendered to get displayed size
+        setTimeout(() => {
+          setupInitialCropBox();
+        }, 50);
+      };
+      originalImage.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  function setupInitialCropBox() {
+    const imgRect = preview.getBoundingClientRect();
+
+    // Initialize crop box to cover 60% of image width and maintain aspect ratio
+    let boxWidth = imgRect.width * 0.6;
+    let boxHeight = boxWidth / imgRatio;
+
+    if (boxHeight > imgRect.height * 0.6) {
+      boxHeight = imgRect.height * 0.6;
+      boxWidth = boxHeight * imgRatio;
+    }
+
+    const left = (imgRect.width - boxWidth) / 2;
+    const top = (imgRect.height - boxHeight) / 2;
+
+    cropBox.style.left = `${left}px`;
+    cropBox.style.top = `${top}px`;
+    cropBox.style.width = `${boxWidth}px`;
+    cropBox.style.height = `${boxHeight}px`;
+  }
+
+  // Drag crop box
+  cropBox.addEventListener('mousedown', (e) => {
+    if (e.target.classList.contains('resizer')) return; // Ignore if resizing
+
+    isDragging = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+
+    const rect = cropBox.getBoundingClientRect();
+    const containerRect = imageContainer.getBoundingClientRect();
+
+    cropStartLeft = rect.left - containerRect.left;
+    cropStartTop = rect.top - containerRect.top;
+
+    e.preventDefault();
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    const containerRect = imageContainer.getBoundingClientRect();
+
+    if (isDragging) {
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+
+      let newLeft = cropStartLeft + dx;
+      let newTop = cropStartTop + dy;
+
+      // Boundary limits
+      newLeft = Math.max(0, Math.min(newLeft, containerRect.width - cropBox.offsetWidth));
+      newTop = Math.max(0, Math.min(newTop, containerRect.height - cropBox.offsetHeight));
+
+      cropBox.style.left = `${newLeft}px`;
+      cropBox.style.top = `${newTop}px`;
+    } else if (isResizing && currentResizer) {
+      resizeCropBox(e);
+    }
+  });
+
+  window.addEventListener('mouseup', () => {
+    isDragging = false;
+    isResizing = false;
+    currentResizer = null;
+  });
+
+  // Handle resizing logic for all resizers
+  const resizers = cropBox.querySelectorAll('.resizer');
+  let originalBox = {};
+
+  resizers.forEach(resizer => {
+    resizer.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      isResizing = true;
+      currentResizer = e.target;
+
+      const rect = cropBox.getBoundingClientRect();
+      const containerRect = imageContainer.getBoundingClientRect();
+
+      originalBox = {
+        left: rect.left - containerRect.left,
+        top: rect.top - containerRect.top,
+        width: rect.width,
+        height: rect.height,
+        mouseX: e.clientX,
+        mouseY: e.clientY
+      };
+    });
+  });
+
+  function resizeCropBox(e) {
+    const containerRect = imageContainer.getBoundingClientRect();
+    let deltaX = e.clientX - originalBox.mouseX;
+    let deltaY = e.clientY - originalBox.mouseY;
+
+    let newLeft = originalBox.left;
+    let newTop = originalBox.top;
+    let newWidth = originalBox.width;
+    let newHeight = originalBox.height;
+
+    const dir = currentResizer.dataset.direction;
+
+    // For easier calculations, define limits helper:
+    function clamp(val, min, max) {
+      return Math.min(Math.max(val, min), max);
+    }
+
+    switch (dir) {
+      case 'nw':
+        newLeft = clamp(originalBox.left + deltaX, 0, originalBox.left + originalBox.width - minCropSize);
+        newTop = clamp(originalBox.top + deltaY, 0, originalBox.top + originalBox.height - minCropSize);
+        newWidth = originalBox.width - (newLeft - originalBox.left);
+        newHeight = originalBox.height - (newTop - originalBox.top);
+        break;
+      case 'ne':
+        newTop = clamp(originalBox.top + deltaY, 0, originalBox.top + originalBox.height - minCropSize);
+        newWidth = clamp(originalBox.width + deltaX, minCropSize, containerRect.width - originalBox.left);
+        newHeight = originalBox.height - (newTop - originalBox.top);
+        break;
+      case 'sw':
+        newLeft = clamp(originalBox.left + deltaX, 0, originalBox.left + originalBox.width - minCropSize);
+        newWidth = originalBox.width - (newLeft - originalBox.left);
+        newHeight = clamp(originalBox.height + deltaY, minCropSize, containerRect.height - originalBox.top);
+        break;
+      case 'se':
+        newWidth = clamp(originalBox.width + deltaX, minCropSize, containerRect.width - originalBox.left);
+        newHeight = clamp(originalBox.height + deltaY, minCropSize, containerRect.height - originalBox.top);
+        break;
+      case 'n':
+        newTop = clamp(originalBox.top + deltaY, 0, originalBox.top + originalBox.height - minCropSize);
+        newHeight = originalBox.height - (newTop - originalBox.top);
+        break;
+      case 's':
+        newHeight = clamp(originalBox.height + deltaY, minCropSize, containerRect.height - originalBox.top);
+        break;
+      case 'w':
+        newLeft = clamp(originalBox.left + deltaX, 0, originalBox.left + originalBox.width - minCropSize);
+        newWidth = originalBox.width - (newLeft - originalBox.left);
+        break;
+      case 'e':
+        newWidth = clamp(originalBox.width + deltaX, minCropSize, containerRect.width - originalBox.left);
+        break;
+    }
+
+    cropBox.style.left = `${newLeft}px`;
+    cropBox.style.top = `${newTop}px`;
+    cropBox.style.width = `${newWidth}px`;
+    cropBox.style.height = `${newHeight}px`;
+  }
+
+  cropBtn.addEventListener('click', () => {
+    const imgRect = preview.getBoundingClientRect();
+    const cropRect = cropBox.getBoundingClientRect();
+    const containerRect = imageContainer.getBoundingClientRect();
+
+    // Calculate scale between natural image and displayed image
+    const scaleX = naturalWidth / imgRect.width;
+    const scaleY = naturalHeight / imgRect.height;
+
+    // Calculate crop area in original image pixels
+    const cropX = (cropRect.left - imgRect.left) * scaleX;
+    const cropY = (cropRect.top - imgRect.top) * scaleY;
+    const cropWidth = cropRect.width * scaleX;
+    const cropHeight = cropRect.height * scaleY;
+
+    // Set canvas to cropped size
+    canvas.width = cropWidth;
+    canvas.height = cropHeight;
+
+    // Clear previous content
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Draw cropped part of image onto canvas
+    ctx.drawImage(
+      originalImage,
+      cropX, cropY, cropWidth, cropHeight,
+      0, 0, cropWidth, cropHeight
+    );
+
+    canvas.toBlob((blob) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'cropped-image.jpg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 'image/jpeg', 0.92);
+  });
+</script>
+
+</body>
+</html>

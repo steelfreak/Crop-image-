@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Image Cropper with Draggable Bounding Box</title>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 600px; margin: 20px auto; padding: 0 10px; }
+  #image-container { position: relative; display: inline-block; max-width: 100%; }
+  #preview { display: block; max-width: 100%; }
+  #bbox {
+    position: absolute;
+    border: 2px dashed #3b99fc;
+    cursor: move;
+    box-sizing: border-box;
+  }
+  /* Resizer handle */
+  #bbox .resizer {
+    width: 10px; height: 10px;
+    border: 2px solid #3b99fc;
+    background: white;
+    position: absolute;
+    right: 0; bottom: 0;
+    cursor: se-resize;
+  }
+</style>
+</head>
+<body>
+
+<h2>Image Cropper with Draggable Bounding Box</h2>
+<input type="file" id="upload" accept="image/*" /><br><br>
+
+<div id="image-container" style="display:none;">
+  <img id="preview" alt="Preview" />
+  <div id="bbox">
+    <div class="resizer"></div>
+  </div>
+</div>
+
+<br>
+<button id="cropBtn" style="display:none;">Crop & Download JPG</button>
+
+<canvas id="canvas" style="display:none;"></canvas>
+
+<script>
+  const upload = document.getElementById('upload');
+  const imageContainer = document.getElementById('image-container');
+  const preview = document.getElementById('preview');
+  const bbox = document.getElementById('bbox');
+  const resizer = bbox.querySelector('.resizer');
+  const cropBtn = document.getElementById('cropBtn');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  let originalImage = new Image();
+  let imgNaturalWidth, imgNaturalHeight;
+  let dragging = false;
+  let resizing = false;
+  let startX, startY;
+  let bboxStart = { left: 50, top: 50, width: 100, height: 100 };
+
+  upload.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = function(event) {
+      originalImage = new Image();
+      originalImage.onload = () => {
+        imgNaturalWidth = originalImage.width;
+        imgNaturalHeight = originalImage.height;
+        preview.src = originalImage.src;
+
+        // Show image container and bbox
+        imageContainer.style.display = 'inline-block';
+        cropBtn.style.display = 'inline-block';
+
+        // Reset bbox size and position relative to image displayed size
+        setTimeout(() => {
+          const imgRect = preview.getBoundingClientRect();
+          // Initialize bbox to 50% of image size in the center
+          bbox.style.left = (imgRect.width * 0.25) + 'px';
+          bbox.style.top = (imgRect.height * 0.25) + 'px';
+          bbox.style.width = (imgRect.width * 0.5) + 'px';
+          bbox.style.height = (imgRect.height * 0.5) + 'px';
+        }, 50);
+      };
+      originalImage.src = event.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // Dragging bbox
+  bbox.addEventListener('mousedown', e => {
+    if (e.target === resizer) return; // Ignore if resizing
+    dragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    const rect = bbox.getBoundingClientRect();
+    bboxStart.left = rect.left;
+    bboxStart.top = rect.top;
+    e.preventDefault();
+  });
+
+  window.addEventListener('mousemove', e => {
+    if (dragging) {
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      const containerRect = imageContainer.getBoundingClientRect();
+      let newLeft = bboxStart.left + dx - containerRect.left;
+      let newTop = bboxStart.top + dy - containerRect.top;
+
+      // Boundaries
+      newLeft = Math.max(0, Math.min(newLeft, containerRect.width - bbox.offsetWidth));
+      newTop = Math.max(0, Math.min(newTop, containerRect.height - bbox.offsetHeight));
+
+      bbox.style.left = newLeft + 'px';
+      bbox.style.top = newTop + 'px';
+    } else if (resizing) {
+      const containerRect = imageContainer.getBoundingClientRect();
+      let newWidth = e.clientX - bbox.getBoundingClientRect().left;
+      let newHeight = e.clientY - bbox.getBoundingClientRect().top;
+
+      // Boundaries
+      newWidth = Math.min(newWidth, containerRect.width - bbox.offsetLeft);
+      newHeight = Math.min(newHeight, containerRect.height - bbox.offsetTop);
+
+      newWidth = Math.max(newWidth, 20); // min size
+      newHeight = Math.max(newHeight, 20);
+
+      bbox.style.width = newWidth + 'px';
+      bbox.style.height = newHeight + 'px';
+    }
+  });
+
+  window.addEventListener('mouseup', () => {
+    dragging = false;
+    resizing = false;
+  });
+
+  // Resizing bbox
+  resizer.addEventListener('mousedown', e => {
+    resizing = true;
+    e.preventDefault();
+  });
+
+  cropBtn.addEventListener('click', () => {
+    const imgRect = preview.getBoundingClientRect();
+    const bboxRect = bbox.getBoundingClientRect();
+
+    // Calculate ratio between natural image size and displayed size
+    const ratioX = imgNaturalWidth / imgRect.width;
+    const ratioY = imgNaturalHeight / imgRect.height;
+
+    const cropX = (bboxRect.left - imgRect.left) * ratioX;
+    const cropY = (bboxRect.top - imgRect.top) * ratioY;
+    const cropWidth = bboxRect.width * ratioX;
+    const cropHeight = bboxRect.height * ratioY;
+
+    // Set canvas size to crop size
+    canvas.width = cropWidth;
+    canvas.height = cropHeight;
+
+    ctx.clearRect(0, 0, cropWidth, cropHeight);
+    ctx.drawImage(
+      originalImage,
+      cropX, cropY, cropWidth, cropHeight,
+      0, 0, cropWidth, cropHeight
+    );
+
+    canvas.toBlob(blob => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'cropped-image.jpg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 'image/jpeg', 0.92);
+  });
+</script>
+
+</body>
+</html>

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Image Resizer</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; max-width: 500px; margin: auto; }
+    img { max-width: 100%; margin-top: 10px; }
+    label { display: block; margin-top: 10px; }
+    input[type="number"] { width: 80px; }
+    button { margin-top: 15px; }
+  </style>
+</head>
+<body>
+  <h2>Image Resizer and Aspect Ratio Adjuster</h2>
+  <input type="file" id="upload" accept="image/*" />
+  <div id="controls" style="display:none;">
+    <label>
+      Width (px): <input type="number" id="widthInput" />
+    </label>
+    <label>
+      Height (px): <input type="number" id="heightInput" />
+    </label>
+    <label>
+      <input type="checkbox" id="maintainAspect" checked />
+      Maintain aspect ratio
+    </label>
+    <button id="resizeBtn">Resize & Download JPG</button>
+  </div>
+  <canvas id="canvas" style="display:none;"></canvas>
+  <img id="preview" alt="Preview" />
+
+  <script>
+    const upload = document.getElementById('upload');
+    const controls = document.getElementById('controls');
+    const widthInput = document.getElementById('widthInput');
+    const heightInput = document.getElementById('heightInput');
+    const maintainAspect = document.getElementById('maintainAspect');
+    const resizeBtn = document.getElementById('resizeBtn');
+    const preview = document.getElementById('preview');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    let originalImage = new Image();
+    let originalWidth, originalHeight;
+
+    upload.addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(event) {
+        originalImage = new Image();
+        originalImage.onload = () => {
+          originalWidth = originalImage.width;
+          originalHeight = originalImage.height;
+          preview.src = originalImage.src;
+
+          widthInput.value = originalWidth;
+          heightInput.value = originalHeight;
+          controls.style.display = 'block';
+        };
+        originalImage.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    widthInput.addEventListener('input', () => {
+      if (maintainAspect.checked) {
+        const newWidth = parseInt(widthInput.value);
+        if (!isNaN(newWidth)) {
+          heightInput.value = Math.round(newWidth * originalHeight / originalWidth);
+        }
+      }
+    });
+
+    heightInput.addEventListener('input', () => {
+      if (maintainAspect.checked) {
+        const newHeight = parseInt(heightInput.value);
+        if (!isNaN(newHeight)) {
+          widthInput.value = Math.round(newHeight * originalWidth / originalHeight);
+        }
+      }
+    });
+
+    resizeBtn.addEventListener('click', () => {
+      const newWidth = parseInt(widthInput.value);
+      const newHeight = parseInt(heightInput.value);
+      if (isNaN(newWidth) || isNaN(newHeight) || newWidth <= 0 || newHeight <= 0) {
+        alert('Please enter valid dimensions.');
+        return;
+      }
+
+      canvas.width = newWidth;
+      canvas.height = newHeight;
+
+      ctx.clearRect(0, 0, newWidth, newHeight);
+      ctx.drawImage(originalImage, 0, 0, newWidth, newHeight);
+
+      canvas.toBlob(blob => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'resized-image.jpg';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 'image/jpeg', 0.92); // JPEG quality 92%
+    });
+  </script>
+</body>
+</html>

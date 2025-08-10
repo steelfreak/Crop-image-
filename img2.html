@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Image Crop and Download</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    margin: 20px;
+    text-align: center;
+  }
+  #imageContainer {
+    position: relative;
+    display: inline-block;
+    border: 1px solid #ccc;
+    cursor: crosshair;
+    max-width: 90vw;
+    max-height: 70vh;
+    user-select: none;
+  }
+  #cropRect {
+    position: absolute;
+    border: 2px dashed #09f;
+    background: rgba(0, 153, 255, 0.2);
+    cursor: move;
+    touch-action: none; /* Prevent default scrolling on touch devices when interacting */
+  }
+
+  /* Handle squares for resizing */
+  .handle {
+    width: 12px;
+    height: 12px;
+    background: #09f;
+    position: absolute;
+    border: 1px solid #005f9e;
+  }
+  .handle.nw { top: -6px; left: -6px; cursor: nwse-resize; }
+  .handle.ne { top: -6px; right: -6px; cursor: nesw-resize; }
+  .handle.sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+  .handle.se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+</style>
+</head>
+<body>
+
+<h2>Image Crop and Download</h2>
+<input type="file" id="fileInput" accept="image/*" /><br /><br />
+
+<div id="imageContainer">
+  <img id="loadedImage" style="display:none; max-width: 100%; max-height: 70vh;" draggable="false" />
+  <div id="cropRect" style="display:none;">
+    <div class="handle nw"></div>
+    <div class="handle ne"></div>
+    <div class="handle sw"></div>
+    <div class="handle se"></div>
+  </div>
+</div>
+
+<br/><br/>
+<button id="downloadBtn" disabled>Download Cropped Image</button>
+
+<script>
+  const fileInput = document.getElementById('fileInput');
+  const loadedImage = document.getElementById('loadedImage');
+  const imageContainer = document.getElementById('imageContainer');
+  const cropRect = document.getElementById('cropRect');
+  const downloadBtn = document.getElementById('downloadBtn');
+
+  let imgNaturalWidth, imgNaturalHeight;
+  let crop = { x: 50, y: 50, width: 200, height: 150 };
+  let dragging = false;
+  let resizing = false;
+  let resizeHandle = null;
+  let dragStart = { x: 0, y: 0 };
+  let cropStart = { ...crop };
+
+  // Prevent image default dragging
+  loadedImage.addEventListener('dragstart', e => e.preventDefault());
+
+  fileInput.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = event => {
+      loadedImage.src = event.target.result;
+      loadedImage.style.display = 'block';
+
+      loadedImage.onload = () => {
+        imgNaturalWidth = loadedImage.naturalWidth;
+        imgNaturalHeight = loadedImage.naturalHeight;
+        crop.width = Math.min(200, loadedImage.width);
+        crop.height = Math.min(150, loadedImage.height);
+        crop.x = (loadedImage.width - crop.width) / 2;
+        crop.y = (loadedImage.height - crop.height) / 2;
+        updateCropRect();
+        cropRect.style.display = 'block';
+        downloadBtn.disabled = false;
+      };
+    };
+    reader.readAsDataURL(file);
+  });
+
+  function updateCropRect() {
+    cropRect.style.left = crop.x + 'px';
+    cropRect.style.top = crop.y + 'px';
+    cropRect.style.width = crop.width + 'px';
+    cropRect.style.height = crop.height + 'px';
+  }
+
+  function getMousePos(e) {
+    const rect = imageContainer.getBoundingClientRect();
+    let x = e.clientX - rect.left;
+    let y = e.clientY - rect.top;
+    x = Math.max(0, Math.min(loadedImage.width, x));
+    y = Math.max(0, Math.min(loadedImage.height, y));
+    return { x, y };
+  }
+
+  function getTouchPos(touch) {
+    const rect = imageContainer.getBoundingClientRect();
+    let x = touch.clientX - rect.left;
+    let y = touch.clientY - rect.top;
+    x = Math.max(0, Math.min(loadedImage.width, x));
+    y = Math.max(0, Math.min(loadedImage.height, y));
+    return { x, y };
+  }
+
+  function getHandleUnderTarget(target) {
+    if (!target.classList.contains('handle')) return null;
+    if (target.classList.contains('nw')) return 'nw';
+    if (target.classList.contains('ne')) return 'ne';
+    if (target.classList.contains('sw')) return 'sw';
+    if (target.classList.contains('se')) return 'se';
+    return null;
+  }
+
+  // Mouse events
+
+  cropRect.addEventListener('mousedown', e => {
+    e.preventDefault();
+    const handle = getHandleUnderTarget(e.target);
+    dragStart = getMousePos(e);
+    cropStart = { ...crop };
+    if (handle) {
+      resizing = true;
+      resizeHandle = handle;
+    } else {
+      dragging = true;
+    }
+  });
+
+  window.addEventListener('mousemove', e => {
+    if (!dragging && !resizing) return;
+    e.preventDefault();
+    const pos = getMousePos(e);
+    const dx = pos.x - dragStart.x;
+    const dy = pos.y - dragStart.y;
+
+    if (dragging) {
+      crop.x = Math.min(Math.max(0, cropStart.x + dx), loadedImage.width - crop.width);
+      crop.y = Math.min(Math.max(0, cropStart.y + dy), loadedImage.height - crop.height);
+    } else if (resizing) {
+      switch (resizeHandle) {
+        case 'nw':
+          crop.x = Math.min(cropStart.x + dx, cropStart.x + cropStart.width - 20);
+          crop.y = Math.min(cropStart.y + dy, cropStart.y + cropStart.height - 20);
+          crop.width = cropStart.width - (crop.x - cropStart.x);
+          crop.height = cropStart.height - (crop.y - cropStart.y);
+          break;
+        case 'ne':
+          crop.y = Math.min(cropStart.y + dy, cropStart.y + cropStart.height - 20);
+          crop.width = Math.max(20, cropStart.width + dx);
+          crop.height = cropStart.height - (crop.y - cropStart.y);
+          break;
+        case 'sw':
+          crop.x = Math.min(cropStart.x + dx, cropStart.x + cropStart.width - 20);
+          crop.width = cropStart.width - (crop.x - cropStart.x);
+          crop.height = Math.max(20, cropStart.height + dy);
+          break;
+        case 'se':
+          crop.width = Math.max(20, cropStart.width + dx);
+          crop.height = Math.max(20, cropStart.height + dy);
+          break;
+      }
+
+      if (crop.x < 0) crop.x = 0;
+      if (crop.y < 0) crop.y = 0;
+      if (crop.x + crop.width > loadedImage.width) crop.width = loadedImage.width - crop.x;
+      if (crop.y + crop.height > loadedImage.height) crop.height = loadedImage.height - crop.y;
+    }
+
+    updateCropRect();
+  });
+
+  window.addEventListener('mouseup', e => {
+    dragging = false;
+    resizing = false;
+    resizeHandle = null;
+  });
+
+  // Touch events
+
+  cropRect.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const touch = e.touches[0];
+    const target = e.target;
+    const handle = getHandleUnderTarget(target);
+    dragStart = getTouchPos(touch);
+    cropStart = { ...crop };
+    if (handle) {
+      resizing = true;
+      resizeHandle = handle;
+    } else {
+      dragging = true;
+    }
+  }, { passive: false });
+
+  window.addEventListener('touchmove', e => {
+    if (!dragging && !resizing) return;
+    e.preventDefault();
+    const touch = e.touches[0];
+    const pos = getTouchPos(touch);
+    const dx = pos.x - dragStart.x;
+    const dy = pos.y - dragStart.y;
+
+    if (dragging) {
+      crop.x = Math.min(Math.max(0, cropStart.x + dx), loadedImage.width - crop.width);
+      crop.y = Math.min(Math.max(0, cropStart.y + dy), loadedImage.height - crop.height);
+    } else if (resizing) {
+      switch (resizeHandle) {
+        case 'nw':
+          crop.x = Math.min(cropStart.x + dx, cropStart.x + cropStart.width - 20);
+          crop.y = Math.min(cropStart.y + dy, cropStart.y + cropStart.height - 20);
+          crop.width = cropStart.width - (crop.x - cropStart.x);
+          crop.height = cropStart.height - (crop.y - cropStart.y);
+          break;
+        case 'ne':
+          crop.y = Math.min(cropStart.y + dy, cropStart.y + cropStart.height - 20);
+          crop.width = Math.max(20, cropStart.width + dx);
+          crop.height = cropStart.height - (crop.y - cropStart.y);
+          break;
+        case 'sw':
+          crop.x = Math.min(cropStart.x + dx, cropStart.x + cropStart.width - 20);
+          crop.width = cropStart.width - (crop.x - cropStart.x);
+          crop.height = Math.max(20, cropStart.height + dy);
+          break;
+        case 'se':
+          crop.width = Math.max(20, cropStart.width + dx);
+          crop.height = Math.max(20, cropStart.height + dy);
+          break;
+      }
+
+      if (crop.x < 0) crop.x = 0;
+      if (crop.y < 0) crop.y = 0;
+      if (crop.x + crop.width > loadedImage.width) crop.width = loadedImage.width - crop.x;
+      if (crop.y + crop.height > loadedImage.height) crop.height = loadedImage.height - crop.y;
+    }
+
+    updateCropRect();
+  }, { passive: false });
+
+  window.addEventListener('touchend', e => {
+    dragging = false;
+    resizing = false;
+    resizeHandle = null;
+  });
+
+  window.addEventListener('touchcancel', e => {
+    dragging = false;
+    resizing = false;
+    resizeHandle = null;
+  });
+
+  // Download cropped image
+  downloadBtn.addEventListener('click', () => {
+    if (!loadedImage.src) return;
+
+    const scaleX = imgNaturalWidth / loadedImage.width;
+    const scaleY = imgNaturalHeight / loadedImage.height;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = crop.width * scaleX;
+    canvas.height = crop.height * scaleY;
+    const ctx = canvas.getContext('2d');
+
+    ctx.drawImage(
+      loadedImage,
+      crop.x * scaleX,
+      crop.y * scaleY,
+      crop.width * scaleX,
+      crop.height * scaleY,
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
+
+    canvas.toBlob(blob => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'cropped-image.png';
+      a.click();
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  });
+</script>
+
+</body>
+</html>
